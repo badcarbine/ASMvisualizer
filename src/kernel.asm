@@ -554,6 +554,7 @@ include 'vis.asm'
 include 'kbd.asm'
 include 'hda.asm'
 include 'synth.asm'
+include 'md.asm'
 include 'ui.asm'
 
 ; ================================ data =====================================

@@ -44,7 +44,7 @@ key('1')                        # pulse 12%
 for k in ['q', 'w', 'e', 'r']:
     key(k, 200, 0.25)
 key('f2')
-key('tab')                      # visualize the synth (QEMU's mic is silent)
+key('tab'); key('tab')          # SYNTH only (QEMU's mic is silent; the default MIC + SYNTH works too)
 key('6')                        # FM piano for the chord shots
 for i, k in enumerate(['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']):
     key(k, 100, 0.2)

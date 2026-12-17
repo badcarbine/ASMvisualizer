@@ -574,6 +574,15 @@ on_key:
         je      .f1
         cmp     edi, 0x3C
         je      .f2
+        cmp     edi, 0x3D
+        je      .f3
+        cmp     dword [ui_mode], 2
+        jne     .nomd
+        cmp     edi, 0x1C                    ; Enter: auto-cycle on / off
+        jne     .nomd
+        xor     byte [md_auto], 1
+        ret
+.nomd:
         cmp     edi, 0x0F
         je      .tab
         cmp     edi, 0x0C
@@ -597,6 +606,9 @@ on_key:
         jne     @f
         mov     [cur_instr], eax
         ret
+@@:     cmp     dword [ui_mode], 2
+        jne     @f
+        jmp     md_select
 @@:     mov     [vis_pattern], eax
         ret
 .note:  jmp     note_on
@@ -605,6 +617,8 @@ on_key:
 .f1:    mov     dword [ui_mode], 0
         ret
 .f2:    mov     dword [ui_mode], 1
+        ret
+.f3:    mov     dword [ui_mode], 2
         ret
 .tab:   cmp     dword [ui_mode], 0
         jne     @f
@@ -616,7 +630,12 @@ on_key:
 .settab:
         mov     [layout], eax
         ret
-@@:     xor     dword [vis_src], 1
+@@:     mov     eax, [vis_src]              ; MIX -> MIC -> SYNTH -> MIX
+        inc     eax
+        cmp     eax, 3
+        jb      @f
+        xor     eax, eax
+@@:     mov     [vis_src], eax
         ret
 .voldn: mov     eax, [master_vol]
         sub     eax, 16
@@ -626,9 +645,9 @@ on_key:
         ret
 .volup: mov     eax, [master_vol]
         add     eax, 16
-        cmp     eax, 512
+        cmp     eax, 1024
         jbe     @f
-        mov     eax, 512
+        mov     eax, 1024
 @@:     mov     [master_vol], eax
         ret
 .left:  cmp     dword [ui_mode], 0
@@ -637,7 +656,14 @@ on_key:
         jbe     .ret
         dec     dword [octave]
         ret
-.pprev: mov     eax, [vis_pattern]
+.pprev: cmp     dword [ui_mode], 2
+        jne     @f
+        mov     eax, [md_cur]
+        dec     eax
+        jns     md_select
+        mov     eax, MD_NPRESETS-1
+        jmp     md_select
+@@:     mov     eax, [vis_pattern]
         dec     eax
         jns     @f
         mov     eax, VIS_COUNT-1
@@ -649,7 +675,15 @@ on_key:
         jae     .ret
         inc     dword [octave]
         ret
-.pnext: mov     eax, [vis_pattern]
+.pnext: cmp     dword [ui_mode], 2
+        jne     @f
+        mov     eax, [md_cur]
+        inc     eax
+        cmp     eax, MD_NPRESETS
+        jb      md_select
+        xor     eax, eax
+        jmp     md_select
+@@:     mov     eax, [vis_pattern]
         inc     eax
         cmp     eax, VIS_COUNT
         jb      @f

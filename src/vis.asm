@@ -24,26 +24,47 @@ vis_analyze:
         push    r14
         push    r15
         ; ---- pick the source ring ----
+        ; vis_src: 0 = mic + synth mixed, 1 = mic only, 2 = synth only.
+        ; vis_from_mic reports what was used: 0 synth, 1 mic, 2 mix.
+        ; The synth always feeds the mix, so a silent mic never blanks the
+        ; screen while you play.
         lea     rsi, [scope_buf]
         mov     eax, [scope_wp]
+        lea     r11, [mic_buf]
+        mov     r13d, [mic_wp]
+        xor     r14d, r14d                   ; r14b: use synth, bit1: use mic
         mov     byte [vis_from_mic], 0
-        cmp     dword [vis_src], 0
-        jne     @f
+        cmp     dword [vis_src], 2
+        je      .synth
         cmp     byte [mic_running], 0
-        je      @f
-        lea     rsi, [mic_buf]
-        mov     eax, [mic_wp]
+        je      .synth
+        or      r14d, 2
         mov     byte [vis_from_mic], 1
-@@:     sub     eax, 2048
+        cmp     dword [vis_src], 1
+        je      .srcok
+        mov     byte [vis_from_mic], 2
+.synth: or      r14d, 1
+.srcok: sub     eax, 2048
         and     eax, SCOPE_LEN-1
+        sub     r13d, 2048
+        and     r13d, SCOPE_LEN-1
         lea     rdi, [va]
         xor     ecx, ecx
         xor     r8d, r8d                     ; sum for DC
-.copy:  movsx   edx, word [rsi+rax*2]
-        mov     [rdi+rcx*4], edx
+.copy:  xor     edx, edx
+        test    r14d, 1
+        jz      @f
+        movsx   edx, word [rsi+rax*2]
+@@:     test    r14d, 2
+        jz      @f
+        movsx   r15d, word [r11+r13*2]
+        add     edx, r15d
+@@:     mov     [rdi+rcx*4], edx
         add     r8d, edx
         inc     eax
         and     eax, SCOPE_LEN-1
+        inc     r13d
+        and     r13d, SCOPE_LEN-1
         inc     ecx
         cmp     ecx, 2048
         jb      .copy

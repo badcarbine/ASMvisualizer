@@ -30,7 +30,7 @@ KS_LEN_MAX   = 2047                 ; Karplus-Strong delay line (int16 samples)
 SCOPE_LEN    = 4096                 ; scope ring (power of two)
 
 ; HDA DMA region layout (one 64 KiB block below 4 GiB)
-DMA_PAGES    = 16
+DMA_PAGES    = 384                ; 64 KiB audio + MilkDrop frames
 DMA_CORB     = 0x0000               ; 256 x 4 bytes
 DMA_RIRB     = 0x0400               ; 256 x 8 bytes
 DMA_BDL_OUT  = 0x0C00               ; 2 x 16 bytes, 128-byte aligned

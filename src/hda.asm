@@ -129,6 +129,15 @@ hda_try:
         mov     esi, eax
         lea     edi, [ebx+0x44]
         call    pci_write
+        ; Intel PCH: force snooped DMA (DEVC bit 11 "no snoop" off), as Linux
+        ; does. Without it the controller reads RAM behind the CPU cache:
+        ; silent speakers and a mic that seems to deliver nothing.
+        lea     edi, [ebx+0x78]
+        call    pci_read
+        and     eax, not 0x800
+        mov     esi, eax
+        lea     edi, [ebx+0x78]
+        call    pci_write
 .bar:   lea     edi, [ebx+0x10]
         call    pci_read
         mov     r12d, eax
@@ -296,6 +305,7 @@ hda_rings_init:
         ; DMA on + response-interrupt status (needed so the RINTCNT counter
         ; re-arms when we ack; the CPU never sees an interrupt: INTCTL is 0)
         mov     byte [rbx+RIRBCTL], 3
+        wbinvd                               ; rings start out clean in RAM
         mov     byte [rbx+CORBCTL], 2
         mov     edi, 1000
         call    delay_us
@@ -326,6 +336,8 @@ hda_cmd:
         mov     [corb_wp], eax
         mov     edx, dword [dma_base]
         mov     [rdx+DMA_CORB+rax*4], edi
+        clflush [rdx+DMA_CORB+rax*4]         ; make it visible to the controller
+        mfence
         mov     [rbx+CORBWP], ax
         ; wait for the response (20 ms timeout)
         call    read_tsc
@@ -348,6 +360,8 @@ hda_cmd:
         and     eax, [rirb_mask]
         mov     [rirb_rp], eax
         mov     edx, dword [dma_base]
+        clflush [rdx+DMA_RIRB+rax*8]         ; drop any stale cached copy
+        mfence
         mov     eax, [rdx+DMA_RIRB+rax*8]
         ; acknowledge: controllers stop fetching commands once RINTCNT
         ; responses arrived until the status bit is cleared
@@ -815,6 +829,7 @@ audio_start:
         mov     byte [rbx+SD_CTL+2], OUT_STREAM_TAG shl 4
         mov     byte [rbx+SD_STS], 0x1C
         mov     dword [aud_wpos], 0
+        wbinvd                               ; BDL + silent buffer reach RAM
         mov     byte [rbx+SD_CTL], 2         ; RUN
         pop     r12
         pop     rbx
@@ -856,7 +871,11 @@ audio_pump:
         add     edi, [aud_wpos]
         mov     esi, ebx
         shr     esi, 2
+        push    rdi
         call    render_frames
+        pop     rdi
+        mov     esi, ebx
+        call    flush_range                  ; push the samples out to RAM
         mov     eax, [aud_wpos]
         add     eax, ebx
         and     eax, AUD_BYTES-1
@@ -1268,6 +1287,7 @@ mic_start:
         mov     byte [rbx+SD_CTL+2], IN_STREAM_TAG shl 4
         mov     byte [rbx+SD_STS], 0x1C
         mov     dword [mic_rpos], 0
+        wbinvd
         mov     byte [rbx+SD_CTL], 2
         mov     byte [mic_running], 1
         pop     r12
@@ -1284,6 +1304,13 @@ mic_pump:
         jae     .ret
         and     eax, not 3
         mov     [mic_lpib], eax
+        ; invalidate cached copies of the capture buffer before reading it
+        push    rax
+        mov     edi, dword [dma_base]
+        add     edi, DMA_INBUF
+        mov     esi, IN_BYTES
+        call    flush_range
+        pop     rax
         mov     ecx, [mic_rpos]
         mov     r8d, dword [dma_base]
         add     r8d, DMA_INBUF
@@ -1296,6 +1323,13 @@ mic_pump:
         add     r11d, edx
         sar     r11d, 1
         mov     [r9+r10*2], r11w
+        mov     edx, r11d                    ; raw mic peak, for the level meter
+        neg     edx
+        cmovl   edx, r11d
+        cmp     edx, [mic_peak]
+        jbe     @f
+        mov     [mic_peak], edx
+@@:
         inc     r10d
         and     r10d, SCOPE_LEN-1
         add     ecx, 4
@@ -1304,3 +1338,16 @@ mic_pump:
 .done:  mov     [mic_rpos], ecx
         mov     [mic_wp], r10d
 .ret:   ret
+
+; rdi = address, esi = bytes : write back + invalidate those cache lines
+flush_range:
+        mov     rax, rdi
+        and     rax, -64
+        lea     rdx, [rdi+rsi]
+.l:     cmp     rax, rdx
+        jae     .d
+        clflush [rax]
+        add     rax, 64
+        jmp     .l
+.d:     mfence
+        ret

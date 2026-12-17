@@ -40,7 +40,7 @@ ALLOC_ADDR    = 2
 LOADER_DATA   = 2
 KERNEL_BASE   = 0x8000
 STACK_PAGES   = 16
-DMA_PAGES     = 16
+DMA_PAGES     = 384
 MMAP_BYTES    = 32768
 
 section '.text' code executable readable

@@ -108,7 +108,11 @@ hexdigits    db '0123456789ABCDEF'
 
 s_title_synth db 'C720 SYNTH',0
 s_title_vis   db 'VISUALIZER',0
-s_modes       db 'F1 SYNTH  F2 VISUALIZER',0
+s_title_md    db 'MILKDROP',0
+s_help_md     db '1-0 PRESET  LEFT/RIGHT ALL 12  ENTER AUTO-CYCLE  TAB SOURCE  UP/DOWN SENSITIVITY  LETTERS PLAY',0
+s_md_auto     db 'AUTO-CYCLE',0
+s_md_manual   db 'HOLD',0
+s_modes       db 'F1 SYNTH  F2 VISUALIZER  F3 MILKDROP',0
 s_help_synth  db 'LETTERS PLAY  1-0 INSTRUMENT  TAB LAYOUT  LEFT/RIGHT OCTAVE  UP/DOWN SCALE  SPACE SUSTAIN  - = VOLUME  ESC REBOOT',0
 s_help_vis    db '1-0 PATTERN  LEFT/RIGHT NEXT  TAB SOURCE  UP/DOWN SENSITIVITY  LETTERS PLAY',0
 s_instr       db 'INSTRUMENT ',0
@@ -141,9 +145,11 @@ s_lbr         db '[',0
 s_rbr         db '] ',0
 s_src         db 'SOURCE ',0
 s_src_mic     db 'MIC',0
+s_src_mix     db 'MIC + SYNTH',0
 s_src_synth   db 'SYNTH',0
 s_src_nomic   db 'MIC (NONE FOUND) - SYNTH',0
-s_sens        db '   SENSITIVITY ',0
+s_sens        db '   SENS ',0
+s_miclvl      db '   MIC LEVEL ',0
 s_nonote      db '--',0
 s_hda_none    db 'NO HDA CONTROLLER FOUND',0
 s_hda_ok      db 'OK',0
@@ -157,11 +163,12 @@ octave      dd 3
 layout      dd 0
 scale_idx   dd 0
 cur_instr   dd 5
-master_vol  dd 160
+master_vol  dd 384
 ui_mode     dd 0
 ui_last_mode dd -1
 vis_pattern dd 1
 vis_last    dd -1
 vis_src     dd 0
+md_auto     db 1
 vis_gain_sh dd 2
 agc_peak    dd 1000

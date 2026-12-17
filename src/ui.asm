@@ -39,7 +39,11 @@ ui_draw:
         jne     .vis
         call    draw_synth
         jmp     .done
-.vis:   call    draw_vis
+.vis:   cmp     dword [ui_mode], 2
+        je      .md
+        call    draw_vis
+        jmp     .done
+.md:    call    draw_md
 .done:  pop     r14
         pop     r13
         pop     r12
@@ -61,10 +65,10 @@ draw_header:     ; rdx = title string
         mov     r8d, C_ACCENT
         call    draw_str
         mov     edi, [scr_w]
-        sub     edi, 8*2*23+16
-        mov     esi, 8
+        sub     edi, 8*36+16
+        mov     esi, 16
         lea     rdx, [s_modes]
-        mov     ecx, 2
+        mov     ecx, 1
         mov     r8d, C_DIM
         call    draw_str
         ret
@@ -81,7 +85,7 @@ draw_footer:     ; rdx = help string
         pop     rdx
         mov     edi, 16
         mov     esi, [scr_h]
-        sub     esi, 28
+        sub     esi, 37
         mov     ecx, 1
         mov     r8d, C_DIM
         call    draw_str
@@ -531,6 +535,58 @@ draw_audio_status:
         ret
 
 ; ---------------------------------------------------------------------------
+; source, sensitivity, mic level and volume in the footer (F2 and F3)
+draw_vis_status:
+        push    r12
+        push    r13
+        mov     r12d, 16                     ; second footer line
+        mov     r13d, [scr_h]
+        sub     r13d, 19
+        lea     rdx, [s_src]
+        TEXTR   r13d, 1, C_DIM
+        lea     rdx, [s_src_synth]
+        mov     r8d, C_TEXT
+        cmp     byte [vis_from_mic], 0
+        je      @f
+        lea     rdx, [s_src_mic]
+        mov     r8d, C_GOOD
+        cmp     byte [vis_from_mic], 1
+        je      @f
+        lea     rdx, [s_src_mix]
+@@:     cmp     dword [vis_src], 2
+        je      @f
+        cmp     byte [mic_running], 0
+        jne     @f
+        lea     rdx, [s_src_nomic]
+        mov     r8d, C_WARN
+@@:     mov     edi, r12d
+        mov     esi, r13d
+        mov     ecx, 1
+        call    draw_str
+        mov     r12d, eax
+        lea     rdx, [s_sens]
+        TEXTR   r13d, 1, C_DIM
+        mov     edi, 4
+        sub     edi, [vis_gain_sh]
+        call    fmt_dec
+        TEXTR   r13d, 1, C_TEXT
+        ; raw mic peak (0-32767) since last frame: shows whether the
+        ; microphone delivers anything at all
+        lea     rdx, [s_miclvl]
+        TEXTR   r13d, 1, C_DIM
+        mov     edi, [mic_peak]
+        mov     dword [mic_peak], 0
+        call    fmt_dec
+        TEXTR   r13d, 1, C_TEXT
+        lea     rdx, [s_vol]
+        TEXTR   r13d, 1, C_DIM
+        mov     edi, [master_vol]
+        call    fmt_dec
+        TEXTR   r13d, 1, C_TEXT
+        pop     r13
+        pop     r12
+        ret
+
 draw_vis:
         push    rbx
         push    r12
@@ -558,35 +614,49 @@ draw_vis:
         lea     rcx, [vis_names]
         mov     rdx, [rcx+rax*8]
         TEXTR   8, 2, C_TEXT
-        mov     r12d, [scr_w]
-        sub     r12d, 400
-        mov     r13d, [scr_h]
-        sub     r13d, 28
-        lea     rdx, [s_src]
-        TEXTR   r13d, 1, C_DIM
-        lea     rdx, [s_src_synth]
-        mov     r8d, C_TEXT
-        cmp     byte [vis_from_mic], 0
-        je      @f
-        lea     rdx, [s_src_mic]
+        call    draw_vis_status
+        pop     r13
+        pop     r12
+        pop     rbx
+        ret
+
+; F3: MilkDrop-style feedback visualizer
+draw_md:
+        push    rbx
+        push    r12
+        push    r13
+        call    vis_analyze
+        call    md_frame
+        lea     rdx, [s_title_md]
+        call    draw_header
+        lea     rdx, [s_help_md]
+        call    draw_footer
+        mov     r12d, 240
+        lea     rdx, [s_lbr]
+        TEXTR   8, 2, C_DIM
+        mov     edi, [md_cur]
+        inc     edi
+        call    fmt_dec
+        TEXTR   8, 2, C_ACCENT
+        lea     rdx, [s_rbr]
+        TEXTR   8, 2, C_DIM
+        mov     eax, [md_cur]
+        lea     rcx, [md_presets]
+        mov     rcx, [rcx+rax*8]
+        mov     rdx, [rcx]
+        TEXTR   8, 2, C_TEXT
+        lea     rdx, [s_md_auto]
         mov     r8d, C_GOOD
-@@:     cmp     dword [vis_src], 0
+        cmp     byte [md_auto], 0
         jne     @f
-        cmp     byte [mic_running], 0
-        jne     @f
-        lea     rdx, [s_src_nomic]
-        mov     r8d, C_WARN
+        lea     rdx, [s_md_manual]
+        mov     r8d, C_DIM
 @@:     mov     edi, r12d
-        mov     esi, r13d
+        add     edi, 24
+        mov     esi, 16
         mov     ecx, 1
         call    draw_str
-        mov     r12d, eax
-        lea     rdx, [s_sens]
-        TEXTR   r13d, 1, C_DIM
-        mov     edi, 4
-        sub     edi, [vis_gain_sh]
-        call    fmt_dec
-        TEXTR   r13d, 1, C_TEXT
+        call    draw_vis_status
         pop     r13
         pop     r12
         pop     rbx
