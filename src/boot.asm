@@ -14,6 +14,12 @@ virtual at 0
 end virtual
 KERNEL_SECTORS = (KERNEL_BYTES + 511) / 512
 CHUNK = 32                                   ; sectors per read (16 KiB)
+ESP_START   = 2048                           ; 1 MiB
+ESP_SECTORS = 16384                          ; 8 MiB (build.sh makes it this size)
+if KERNEL_SECTORS >= ESP_START - 1
+  display 'kernel too big for the gap before the EFI partition'
+  err
+end if
 
         jmp     0:start                      ; normalize CS
 start:
@@ -90,9 +96,11 @@ dap_seg  dw 0
 dap_lba  dq 0
 
         rb 446 - ($ - $$)
-        ; one bootable partition covering the kernel (some BIOSes want one)
-        db 0x80, 0, 2, 0                     ; active, CHS start (ignored)
-        db 0xDA, 0xFE, 0xFF, 0xFF            ; type "non-FS data", CHS end
-        dd 1, KERNEL_SECTORS
+        ; partition 1: the EFI system partition (FAT, holds \EFI\BOOT\BOOTX64.EFI)
+        ; so UEFI firmware boots the same stick. The kernel itself sits in the
+        ; raw sectors before it, where this boot sector reads it from.
+        db 0x80, 0xFE, 0xFF, 0xFF            ; active, CHS start (LBA only)
+        db 0xEF, 0xFE, 0xFF, 0xFF            ; type EFI system, CHS end
+        dd ESP_START, ESP_SECTORS
         rb 48
         dw 0xAA55

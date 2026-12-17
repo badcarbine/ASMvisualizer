@@ -41,8 +41,17 @@ BACKBUF    = 0x200000
 MIRROR     = 0x800000
 DMA_BASE   = 0x1000000
 
-; ============================ 16-bit stub ==================================
+; ============================ header =======================================
+; The MBR jumps to 0x8000 in real mode; the UEFI loader reads this header,
+; copies the whole file to 0x8000 and calls the 64-bit entry at +8.
 use16
+        jmp     near kstart
+        times 8 - ($ - $$) db 0
+        dq      efi_entry                    ; +8   64-bit entry (rdi = boot info)
+        dq      bss_end                      ; +16  end of the memory image
+        dd      'C720'                       ; +24  magic
+
+; ============================ 16-bit stub ==================================
 kstart:
         cli
         xor     ax, ax
@@ -181,6 +190,9 @@ gdt:    dq 0
 gdt_desc:
         dw gdt_desc - gdt - 1
         dd gdt
+gdt_desc64:                                  ; lgdt form for 64-bit code
+        dw 23
+        dq gdt
 
 ; ============================ 64-bit kernel ================================
 use64
@@ -217,14 +229,17 @@ long_entry:
 @@:     mov     qword [backbuf], BACKBUF
         mov     qword [mirror], MIRROR
         mov     qword [dma_base], DMA_BASE
+common_init:
         mov     eax, [scr_w]
         imul    eax, [scr_h]
         shl     rax, 2
         add     rax, 4095
         shr     rax, 12
         mov     [bb_pages], rax
+        cmp     qword [tsc_per_ms], 0        ; the UEFI loader measures it already
+        jne     @f
         call    calibrate_tsc
-        call    zero_memory
+@@:     call    zero_memory
         call    gfx_init
         call    kbd_init
         call    synth_init
@@ -232,7 +247,84 @@ long_entry:
         call    audio_start
         jmp     main_loop
 
-; TSC ticks per millisecond, measured against PIT channel 2 (10 ms one-shot)
+; ---------------------------------------------------------------------------
+; UEFI entry: the loader has exited boot services, copied us to 0x8000,
+; switched to a stack it allocated and disabled interrupts.
+; rdi = boot info:
+;   +0 framebuffer  +8 pitch (pixels)  +12 width  +16 height  +20 pixel format
+;   +24 back buffer +32 mirror  +40 HDA DMA block (<4 GiB)  +48 TSC ticks/ms
+; ---------------------------------------------------------------------------
+UEFI_MAP_GB = 64                             ; identity-mapped range (MMIO can be high)
+efi_entry:
+        cli
+        cld
+        mov     rbx, rdi
+        lea     rdi, [bss_start]
+        lea     rcx, [bss_end]
+        sub     rcx, rdi
+        xor     eax, eax
+        rep     stosb
+        ; our own page tables (the firmware's live in memory we may reuse)
+        lea     rax, [pt_pdpt]
+        or      rax, 3
+        mov     qword [pt_pml4], rax
+        lea     rdx, [pt_pd]
+        lea     r8, [pt_pdpt]
+        xor     ecx, ecx
+.pdpt:  mov     rax, rcx
+        shl     rax, 12
+        add     rax, rdx
+        or      rax, 3
+        mov     [r8+rcx*8], rax
+        inc     ecx
+        cmp     ecx, UEFI_MAP_GB
+        jb      .pdpt
+        lea     rdi, [pt_pd]
+        mov     eax, 0x83                    ; present, writable, 2 MiB page
+        mov     ecx, UEFI_MAP_GB*512
+.pd:    mov     [rdi], rax
+        add     rax, 0x200000
+        add     rdi, 8
+        dec     ecx
+        jnz     .pd
+        lea     rax, [pt_pml4]
+        mov     cr3, rax
+        ; our GDT, then reload every segment register
+        lea     rax, [gdt_desc64]
+        lgdt    [rax]
+        push    0x08
+        lea     rax, [.cs]
+        push    rax
+        retfq
+.cs:    mov     ax, 0x10
+        mov     ds, ax
+        mov     es, ax
+        mov     ss, ax
+        mov     fs, ax
+        mov     gs, ax
+        call    idt_init
+        mov     rax, [rbx]
+        mov     [fb_base], rax
+        mov     eax, [rbx+8]
+        mov     [fb_pitch], eax
+        mov     eax, [rbx+12]
+        mov     [scr_w], eax
+        mov     eax, [rbx+16]
+        mov     [scr_h], eax
+        mov     eax, [rbx+20]
+        mov     [pix_fmt], eax
+        mov     rax, [rbx+24]
+        mov     [backbuf], rax
+        mov     rax, [rbx+32]
+        mov     [mirror], rax
+        mov     rax, [rbx+40]
+        mov     [dma_base], rax
+        mov     rax, [rbx+48]
+        mov     [tsc_per_ms], rax
+        jmp     common_init
+
+; TSC ticks per millisecond, measured against PIT channel 2 (10 ms one-shot).
+; Some newer chipsets gate the PIT off; then fall back to CPUID's base clock.
 calibrate_tsc:
         in      al, 0x61
         and     al, 0xFD                     ; speaker off
@@ -246,10 +338,27 @@ calibrate_tsc:
         out     0x42, al
         call    read_tsc
         mov     rcx, rax
+        mov     r8d, 50000000                ; ~50 ms of port reads at most
 .w:     in      al, 0x61
         test    al, 0x20                     ; OUT2 goes high at terminal count
-        jz      .w
-        call    read_tsc
+        jnz     .done
+        dec     r8d
+        jnz     .w
+        ; no PIT: CPUID leaf 0x16 base frequency in MHz, else assume 2 GHz
+        xor     eax, eax
+        cpuid
+        mov     ecx, 2000
+        cmp     eax, 0x16
+        jb      .guess
+        mov     eax, 0x16
+        cpuid
+        and     eax, 0xFFFF
+        jz      .guess
+        mov     ecx, eax
+.guess: imul    rcx, rcx, 1000
+        mov     [tsc_per_ms], rcx
+        ret
+.done:  call    read_tsc
         sub     rax, rcx
         xor     edx, edx
         mov     ecx, 10
@@ -462,6 +571,10 @@ include 'font.inc'
 ; ================================ bss ======================================
 align 16
 bss_start:
+align 4096
+pt_pml4     rb 4096
+pt_pdpt     rb 4096
+pt_pd       rb UEFI_MAP_GB*4096
 idt         rb 32*16
 fb_base     dq ?
 backbuf     dq ?

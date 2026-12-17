@@ -1,8 +1,8 @@
 # C720 Synth OS
 
-A tiny standalone 64-bit kernel written in assembly (fasm). It boots from a
-USB stick through the machine's ordinary legacy BIOS boot, with no firmware
-changes, and gives you:
+A tiny standalone 64-bit kernel written in assembly (fasm). One USB image
+boots it two ways: through **UEFI**, or through **legacy BIOS** (which the C720
+supports without firmware changes). It gives you:
 
 - **Synth mode (F1):** the letter keys play notes. There are 10 instruments
   (5 crunchy 8-bit, 5 "16-bit era"), 3 keyboard layouts and 8 voices.
@@ -11,23 +11,41 @@ changes, and gives you:
 
 The target is the **Acer C720 Chromebook** (Haswell, Intel HD Audio with a
 Realtek ALC283 codec, i8042 keyboard via the ChromeOS EC). The drivers are
-generic, though: VESA framebuffer, i8042 and Intel HDA with automatic codec
-path discovery. Other BIOS-bootable HDA laptops may also work.
+generic, though: framebuffer, i8042 and Intel HDA with automatic codec path
+discovery. Other HDA laptops may also work.
 
 ## How it boots
 
-1. `boot.asm`: a 512-byte MBR. The BIOS loads it, and it reads the kernel from
-   the stick to `0x8000`.
-2. `kernel.asm`, 16-bit stub:
-   - picks the largest 32-bit VESA linear-framebuffer mode (1024–1400 wide)
-   - identity-maps 4 GiB with 2 MiB pages
+The same kernel (`src/kernel.asm`, loaded at physical `0x8000`) runs either
+way. Only the code that gets it there differs.
+
+**UEFI:**
+1. The firmware runs `\EFI\BOOT\BOOTX64.EFI` (`src/efiloader.asm`) from the
+   stick's FAT partition.
+2. The loader:
+   - picks a GOP graphics mode 1024–1920 wide
+   - measures the TSC with `Stall()`
+   - claims `0x8000` for the kernel and allocates the frame buffers, the audio
+     DMA block and a stack
+   - exits boot services
+   - copies the kernel (embedded in the loader) to `0x8000` and jumps to its
+     64-bit entry
+3. The kernel loads its own page tables (identity map of 64 GiB), GDT and IDT.
+
+**Legacy BIOS:**
+1. The MBR (`src/boot.asm`) loads the kernel from the raw sectors after it.
+2. The kernel's 16-bit stub:
+   - picks a 32-bit VESA linear-framebuffer mode
+   - identity-maps 4 GiB
    - turns on SSE, PAE and long mode
-   - jumps to 64-bit code
-3. The 64-bit kernel:
-   - calibrates the TSC against the PIT
-   - installs exception handlers that print the vector and address on screen
-   - from then on runs everything polled with interrupts off: keyboard →
-     audio top-up → screen frame (about 30 fps)
+
+**Then, either way:** the kernel installs exception handlers that print the
+vector and address on screen, and runs everything polled with interrupts off:
+keyboard → audio top-up → screen frame (about 30 fps).
+
+**Disk image layout:** `[MBR][kernel][padding to 1 MiB][8 MiB FAT EFI system
+partition]`. The MBR's partition table lists the EFI partition (type `0xEF`),
+so UEFI firmware finds it.
 
 ## Controls
 
@@ -73,31 +91,40 @@ The display uses automatic gain, so quiet and loud input both fill the screen.
 
 ## Build
 
-You need only `fasm` (Ubuntu: `apt install fasm`).
+You need `fasm`, `dosfstools` and `mtools` (Ubuntu:
+`apt install fasm dosfstools mtools`).
 
 ```bash
 ./build.sh
 ```
 
-The output is `build/c720os.img`: a 1 MiB raw disk image (MBR plus a 30 KB
-kernel).
+The output is `build/c720os.img` (9 MiB; boots via BIOS and UEFI).
+`build/BOOTX64.EFI` is also left on its own, if you'd rather copy it onto an
+existing FAT stick as `\EFI\BOOT\BOOTX64.EFI`.
 
 ## Try it in QEMU
 
 ```bash
-sudo apt install qemu-system-x86
+sudo apt install qemu-system-x86 ovmf
 ./run-qemu.sh
 ```
 
-QEMU's default BIOS is SeaBIOS, the same legacy BIOS the C720 uses for
-Ctrl+L boot. The script emulates an Intel HDA card with speaker and mic.
-QEMU's mic is usually silent, so press F2 and then Tab to visualize the synth
-instead. `tools/qemu_test.py OUTDIR` runs a headless smoke test: it boots,
-presses keys, takes screenshots and records audio to `build/out.wav`.
+That boots through UEFI (OVMF). For the legacy-BIOS path (SeaBIOS, like the
+C720's Ctrl+L), run:
 
-## Run it on the C720 (no firmware flashing)
+```bash
+FIRMWARE=bios ./run-qemu.sh
+```
 
-**1. Write the image to a USB stick.** This erases the stick. On Linux:
+Both emulate an Intel HDA card with speaker and mic. QEMU's mic is usually
+silent, so press F2 and then Tab to visualize the synth instead.
+`tools/qemu_test.py OUTDIR` runs a headless smoke test (`FIRMWARE=bios` works
+there too): it boots, presses keys, takes screenshots and records audio to
+`build/out.wav`.
+
+## Write the USB stick
+
+This erases the stick. On Linux:
 
 ```bash
 sudo dd if=build/c720os.img of=/dev/sdX bs=1M conv=fsync
@@ -106,35 +133,51 @@ sudo dd if=build/c720os.img of=/dev/sdX bs=1M conv=fsync
 Replace `/dev/sdX` with the stick's device. On Windows or macOS, balenaEtcher
 or Rufus (DD mode) work.
 
-**2. Turn on legacy boot (one time).**
-- Put the Chromebook in developer mode: Esc + Refresh + Power, then Ctrl+D.
-  This wipes the local data.
-- In ChromeOS, open a shell (Ctrl+Alt+T, then type `shell`) and run:
+## Boot on a UEFI machine (ThinkPad T420s/T560, Acer Nitro, …)
 
-  ```bash
-  sudo crossystem dev_boot_legacy=1
-  ```
+1. In the firmware setup, turn off **Secure Boot**: the loader isn't signed.
+   - On Acer machines you must set a supervisor password before that option
+     unlocks.
+   - On the T420s, set the boot mode to "UEFI Only" or "Both".
+2. Plug in the stick and open the boot menu (F12 on most of these) and pick the
+   USB stick.
 
-**3. Boot it.**
-- Plug in the stick and power on.
-- At the white developer-mode screen, press **Ctrl+L** to start SeaBIOS.
-- Press **Esc** for the boot menu and pick the USB stick.
+## Boot on the C720
 
-**4. Check the status lines.** In synth mode, the bottom of the screen shows
-the audio controller, codec ID, the speaker pin → DAC path, the mic pin → ADC
-path, the DMA positions and error counters. If something doesn't work, a photo
-of those two lines says exactly where it failed. A red bar at the top means a
-CPU exception; it shows the vector and address.
+The C720's stock firmware has **no UEFI**, so on the stock firmware use legacy
+boot. Getting UEFI on the C720 would mean replacing its firmware (MrChromebox
+UEFI Full ROM); the same stick works there too.
 
-**If something goes wrong:**
-- If Ctrl+L only beeps, legacy boot isn't enabled.
-- The C720 shipped with an old SeaBIOS. If it can't boot the stick, or shows
-  "No 32-bit VESA linear framebuffer mode", say so: the next step would be a
-  workaround in the kernel, not a firmware change.
+**Legacy boot (no firmware changes):**
+1. Put the Chromebook in developer mode: Esc + Refresh + Power, then Ctrl+D.
+   This wipes the local data.
+2. In ChromeOS, open a shell (Ctrl+Alt+T, then type `shell`) and run:
+
+   ```bash
+   sudo crossystem dev_boot_legacy=1
+   ```
+
+3. At the white developer-mode screen, press **Ctrl+L**, then **Esc**, and pick
+   the USB stick.
+
+If Ctrl+L only beeps, legacy boot isn't enabled.
+
+## If something doesn't work
+
+- **Status lines:** in synth mode, the bottom of the screen shows the audio
+  controller, codec ID, the speaker pin → DAC path, the mic pin → ADC path,
+  the DMA positions and error counters. A photo of those two lines says
+  exactly where audio setup stopped.
+- **Red bar at the top:** a CPU exception; it shows the vector and address.
+- **Loader messages:** under UEFI, the loader prints a one-line reason if it
+  can't continue, for example no usable graphics mode or memory at `0x8000`
+  held by the firmware.
 
 ## What has been tested
 
-These were tested in QEMU (q35, SeaBIOS, ICH9 HDA):
+These were tested in QEMU (q35, ICH9 HDA), booting the same image both through
+UEFI (OVMF) and through legacy BIOS (SeaBIOS):
+- the UEFI loader (GOP mode, memory, ExitBootServices, kernel hand-off)
 - MBR boot, the long-mode switch and VESA mode setting
 - framebuffer UI
 - keyboard press and release
@@ -144,7 +187,8 @@ These were tested in QEMU (q35, SeaBIOS, ICH9 HDA):
 - all 10 visualizer patterns, driven by the synth
 - the tuner (C4 → 261.6 Hz, G#3 → 207.9 Hz)
 
-**Not yet tested on a real C720:**
+**Not yet tested on real hardware:**
+- booting on real UEFI or BIOS firmware
 - the ALC283 speaker and mic paths
 - the built-in digital mic
 - keyboard ghosting/rollover on the C720's keyboard
@@ -156,8 +200,9 @@ Chromebook.
 
 | File | Contents |
 |---|---|
-| `src/boot.asm` | MBR boot sector: loads the kernel with INT 13h extended reads |
-| `src/kernel.asm` | 16-bit stub (VESA mode, page tables, long mode), 64-bit entry, PIT/TSC calibration, exception screen, main loop, reboot |
+| `src/boot.asm` | MBR boot sector: loads the kernel with INT 13h extended reads; partition table points at the EFI partition |
+| `src/efiloader.asm` | UEFI loader (`BOOTX64.EFI`): GOP mode, TSC, memory, ExitBootServices, kernel hand-off |
+| `src/kernel.asm` | header, 16-bit BIOS stub (VESA, page tables, long mode), UEFI entry (own page tables/GDT), PIT/TSC calibration, exception screen, main loop, reboot |
 | `src/gfx.asm` | back buffer, text, rectangles, lines, fade/scroll; copies only changed rows to the screen |
 | `src/kbd.asm` | polled i8042 driver (scancode set 1, press/release, E0 keys) |
 | `src/hda.asm` | Intel HDA: PCI scan, reset, CORB/RIRB, widget-graph path search, output + input streams, Realtek fixups |
